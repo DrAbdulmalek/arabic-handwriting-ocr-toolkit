@@ -1,0 +1,12 @@
+# Arabic Handwriting OCR Toolkit — HITL Space (CPU free tier)
+# قرار خفيف متعلم: بلا paddle/easyocr/torch (تبدأ البناء بسرعة وتعمل على الطبقة المجانية)
+# — التدريب الفعلي TrOCR يبقى في Colab (5_train_trocr_colab.py) كما في المشروع الأم.
+gradio>=5.0.0,<7.0.0
+# pydantic<2.11: حادثة موثقة في space medical-ocr-demo (2.11+ يكسر gradio_client:
+# additionalProperties تصبح bool → TypeError — gradio-app/gradio#11722)
+pydantic<2.11
+opencv-python-headless>=4.8.0
+pytesseract>=0.3.10
+Pillow>=10.0.0
+numpy>=1.26.0
+huggingface_hub>=0.30.0

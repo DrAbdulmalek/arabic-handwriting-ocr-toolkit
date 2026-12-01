@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arabic Handwriting OCR Toolkit — HITL Demo</title>
+<meta name="description" content="عرض تفاعلي لأدوات OCR الخط اليدوي العربي: قص الكلمات، تصحيح إنساني (HITL)، تصدير مجموعة تدريب — كله داخل المتصفح عبر WASM.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✍️</text></svg>">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@6/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<style>
+:root{
+  --ink:#1a2b1e; --paper:#f7faf7; --card:#ffffff; --line:#d8e4d8;
+  --accent:#2e7d4f; --accent-2:#f2b418; --muted:#5f6f61; --danger:#b3392e;
+  --radius:12px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:"Noto Naskh Arabic","Amiri","Scheherazade New","Segoe UI",Tahoma,system-ui,sans-serif;
+  background:var(--paper); color:var(--ink); line-height:1.7;
+}
+header{background:linear-gradient(135deg,var(--accent),#1d5e38); color:#fff; padding:clamp(1rem,3vw,1.6rem) clamp(1rem,4vw,2rem)}
+header h1{margin:0 0 .3rem; font-size:clamp(1.25rem,4.5vw,1.9rem)}
+header p{margin:0; opacity:.92; font-size:clamp(.85rem,2.5vw,1rem)}
+.badge{display:inline-block; background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.35);
+  border-radius:999px; padding:.1rem .7rem; font-size:.78rem; margin-inline-start:.4rem}
+nav{display:flex; flex-wrap:wrap; gap:.5rem; padding:clamp(.6rem,2vw,1rem) clamp(1rem,4vw,2rem); background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5}
+nav button{font:inherit; cursor:pointer; border:1px solid var(--line); background:#fff; color:var(--ink);
+  border-radius:999px; padding:.45rem 1.1rem; font-size:.95rem}
+nav button.active{background:var(--accent); border-color:var(--accent); color:#fff}
+main{max-width:1080px; margin:0 auto; padding:clamp(1rem,3vw,1.6rem) clamp(1rem,4vw,2rem)}
+section.panel{display:none}
+section.panel.active{display:block}
+.card{background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:clamp(.9rem,2.5vw,1.3rem); margin-bottom:1rem}
+.card h2{margin:.1rem 0 .6rem; font-size:clamp(1.05rem,3vw,1.3rem)}
+.card h3{margin:.4rem 0 .4rem; font-size:1.02rem}
+.row{display:flex; flex-wrap:wrap; gap:.6rem; align-items:center}
+button.act{font:inherit; cursor:pointer; border:1px solid var(--accent); background:var(--accent); color:#fff;
+  border-radius:9px; padding:.5rem 1.1rem}
+button.act.secondary{background:#fff; color:var(--accent)}
+button.act.warn{background:#fff; color:var(--danger); border-color:var(--danger)}
+button.act:disabled{opacity:.45; cursor:not-allowed}
+input[type=file]{font:inherit; max-width:100%}
+input[type=text],input[type=number]{font:inherit; border:1px solid var(--line); border-radius:8px; padding:.45rem .7rem; background:#fff; color:var(--ink)}
+label.small{font-size:.85rem; color:var(--muted)}
+#stat{font-size:.9rem; color:var(--muted); min-height:1.4em}
+#log{font-size:.8rem; color:var(--muted); max-height:9rem; overflow:auto; background:#f2f6f2; border:1px solid var(--line); border-radius:8px; padding:.5rem .7rem; white-space:pre-wrap}
+.canvasWrap{position:relative; border:1px solid var(--line); border-radius:8px; overflow:auto; background:#fff; max-height:70vh}
+#pageView{display:block; max-width:100%; height:auto; margin:0 auto}
+.thumbs{display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:.7rem; margin-top:.8rem}
+.cropCard{border:1px solid var(--line); border-radius:8px; padding:.45rem; background:#fff; text-align:center}
+.cropCard canvas{max-width:100%; height:56px; object-fit:contain}
+.cropCard .n{font-size:.78rem; color:var(--muted)}
+.cropCard .st{font-size:.75rem; border-radius:6px; padding:.05rem .4rem; display:inline-block; margin-top:.2rem}
+.st.ok{background:#e2f3e8; color:#1d5e38}
+.st.pending{background:#f4f0e2; color:#7a641c}
+.st.done{background:#e8eefc; color:#2b4a9e}
+.cropRow{display:grid; grid-template-columns:96px 1fr auto; gap:.6rem; align-items:center;
+  border:1px solid var(--line); border-radius:8px; padding:.5rem; margin-bottom:.5rem; background:#fff}
+.cropRow canvas{max-width:100%; height:64px; object-fit:contain; background:#fafafa; border:1px solid var(--line); border-radius:6px}
+.cropRow input[type=text]{width:100%}
+.cropRow .meta{font-size:.78rem; color:var(--muted); white-space:nowrap}
+table{border-collapse:collapse; width:100%; font-size:.9rem}
+th,td{border:1px solid var(--line); padding:.45rem .6rem; text-align:start; vertical-align:top}
+th{background:#eef5ee}
+code,pre{font-family:ui-monospace,Consolas,monospace; direction:ltr; unicode-bidi:embed}
+pre{background:#f2f6f2; border:1px solid var(--line); border-radius:8px; padding:.7rem .9rem; overflow:auto; font-size:.82rem}
+.note{background:#f4f9f4; border:1px solid var(--line); border-inline-start:4px solid var(--accent); border-radius:8px; padding:.6rem .9rem; font-size:.88rem; margin:.6rem 0}
+.warnbox{background:#fdf6ec; border:1px solid #ecd9b0; border-inline-start:4px solid var(--accent-2); border-radius:8px; padding:.6rem .9rem; font-size:.88rem; margin:.6rem 0}
+footer{color:var(--muted); text-align:center; font-size:.82rem; padding:1.2rem}
+a{color:var(--accent)}
+@media (max-width:640px){
+  .cropRow{grid-template-columns:72px 1fr; }
+  .cropRow .meta{grid-column:1 / -1; white-space:normal}
+  #log{max-height:6rem}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>✍️ Arabic Handwriting OCR Toolkit <span class="badge">نسخة Static — تعمل داخل متصفحك بالكامل</span></h1>
+  <p>عرض تفاعلي لخط أدوات المشروع: صفحة ممسوحة ← قص كلمات ← OCR مبدئي ← تصحيح إنساني (HITL) ← تصدير مجموعة تدريب.
+     لا خادم ولا رفع: الصور تُعالج محليًا في متصفحك عبر WebAssembly (tesseract.js).</p>
+</header>
+
+<nav role="tablist">
+  <button id="tab-btn-0" class="active" onclick="showTab(0)">1) الصفحة ← الكلمات</button>
+  <button id="tab-btn-1" onclick="showTab(1)">2) تصحيح HITL وتصدير</button>
+  <button id="tab-btn-2" onclick="showTab(2)">3) عن المشروع والحوكمة</button>
+</nav>
+
+<main>
+
+<!-- ============ التبويب 1: الصفحة إلى كلمات ============ -->
+<section class="panel active" id="tab-0">
+  <div class="card">
+    <h2>1) ارفع صفحة ممسوحة أو ولّد عينة اصطناعية</h2>
+    <div class="row">
+      <input type="file" id="fileInput" accept="image/*">
+      <button class="act secondary" id="btnSample">توليد عينة اصطناعية</button>
+      <button class="act" id="btnSegment" disabled>تقسيم الكلمات</button>
+    </div>
+    <div class="row" style="margin-top:.5rem">
+      <label class="small">معامل فجوة الكلمات (0.15–0.6):
+        <input type="number" id="gapRatio" value="0.30" min="0.1" max="0.8" step="0.05" style="width:5.5rem">
+      </label>
+      <span class="small">قيمة أكبر = دمج كلمات متقاربة؛ أصغر = تفريط أكثر. عدّلها وأعد التقسيم للصفحات الحقيقية.</span>
+    </div>
+    <div id="stat" style="margin-top:.5rem"></div>
+    <div class="canvasWrap" style="margin-top:.6rem">
+      <canvas id="pageView" width="10" height="10"></canvas>
+    </div>
+    <div id="thumbs" class="thumbs"></div>
+    <pre id="log" style="margin-top:.8rem"></pre>
+  </div>
+</section>
+
+<!-- ============ التبويب 2: تصحيح وتصدير ============ -->
+<section class="panel" id="tab-1">
+  <div class="card">
+    <h2>2) OCR مبدئي ثم تصحيح إنساني (HITL)</h2>
+    <div class="row">
+      <button class="act" id="btnOcrAll" disabled>تشغيل OCR على كل القصاصات</button>
+      <button class="act secondary" id="btnSave" disabled>حفظ التصحيحات في المتصفح</button>
+      <button class="act warn" id="btnClear" disabled>مسح جلسة هذه الصفحة</button>
+    </div>
+    <div class="warnbox">المحرك يُحمَّل مرة واحدة (~5MB بيانات ara+eng) ويُخزَّن مؤقتًا في المتصفح.
+      كل المعالجة تتم محليًا — لا يُرفع أي جزء من صفحتك إلى أي خادم.</div>
+    <div id="crops"></div>
+    <div class="row" style="margin-top:.8rem">
+      <button class="act" id="btnJsonl" disabled>تصدير corrections.jsonl</button>
+      <button class="act secondary" id="btnZip" disabled>تصدير حزمة ZIP (قصاصات + JSONL)</button>
+    </div>
+    <div id="exportInfo"></div>
+  </div>
+</section>
+
+<!-- ============ التبويب 3: عن المشروع ============ -->
+<section class="panel" id="tab-2">
+  <div class="card">
+    <h2>عن المشروع: arabic-handwriting-ocr-toolkit</h2>
+    <p>هذا العرض يمثل دورة العمل التنفيذية للمشروع الأم على GitHub — من الصفحة الممسوحة إلى مجموعة تدريب جاهزة
+       لموديل TrOCR، بأسلوب Human-in-the-Loop: الموديل يقترح والإنسان يصحح.</p>
+<pre>3_labeling_app (قص ووسم) ← 3b_review_app (مراجعة HITL) ← 4_export_dataset ← 5_train_trocr_colab ← 6_predict</pre>
+    <h3>ماذا يفعل هذا الـSpace؟</h3>
+    <ul>
+      <li><b>الصفحة ← الكلمات:</b> معالجة مسبقة (رمادي + عتبة Otsu تلقائية) ثم تقسيم أسطر/كلمات بإسقاطات عمودية/أفقية بترتيب RTL، مع معامل فجوة قابل للضبط.</li>
+      <li><b>تصحيح HITL والتصدير:</b> OCR مبدئي لكل قصاصة (عربي+إنجليزي بثقة لكل نتيجة)، تحرير يدوي، حفظ محلي، وتصدير
+          <code>corrections.jsonl</code> بالمخطط المطابق للمشروع الأم: <code>{page, text, box, split, sha256, created_at}</code> مع حزمة ZIP للقصاصات.</li>
+    </ul>
+    <h3>ما استُفيد من الـSpaces السابقة (مؤرشفة 2026-11-27)</h3>
+    <table>
+      <tr><th>المصدر</th><th>المستفاد في هذا العرض</th></tr>
+      <tr><td>handwriting-ocr</td><td>فكرة خط القص/التصحيح/التصدير والتصحيح الكلمي بإحداثيات أصلية</td></tr>
+      <tr><td>medical-ocr-trainer</td><td>دورة التصحيح الإنساني الحلقي وعرض ثقة كل نتيجة</td></tr>
+      <tr><td>medical-ocr-demo</td><td>المعالجة المسبقة للصفحات الممسوحة (Otsu/تصحيح الميل) وقراءة التفاف OCR</td></tr>
+      <tr><td>omni-medical-ocr</td><td>نظافة البناء والانتباه لحجم التحميل وسرعة الإقلاع</td></tr>
+    </table>
+    <p class="note">الـSpaces الأربعة أعلاه حُذفت من الحساب بعد نقل المستفاد إليها؛ نسخها الكاملة محفوظة في أرشيف محلي
+      <code>space_archive_2026-11-27/</code> ويمكن إحياء أي منها منه.</p>
+    <h3>مصادر التدريب المرتبطة (كلها خاصة — ذكر وصفية فقط)</h3>
+    <table>
+      <tr><th>المصدر</th><th>الموضع</th><th>المحتوى (وصفي)</th></tr>
+      <tr><td><b>handwriting-notes</b></td><td>GitHub · خاص</td>
+          <td>مصدر ملاحظات اليد الأصلي: أرشيف مضغوط موثق (10 أجزاء RAR، ~461MiB، SHA-256 لكل جزء) سُحب بعد فك ضغط مُتحقق منه
+              (<code>unrar t</code> exit 0 + <code>unrar x</code> All OK) إلى <b>317 ملفًا: 282 PNG</b> صفحات ممسوحة معلّمة
+              <b>+ 35 PDF</b>، ثم حُذفت ملفات .rar عمدًا (commit 27de327) والناتج المستخرج هو المصدر الآن.
+              يشمل أيضًا: <code>data/processed</code> (قصاصات أسطر) · <code>data/notes.db</code> (18MB) ·
+              <code>data/export/auto_baseline.jsonl</code> (27MB) — الوثائق: <code>parts/MANIFEST.md</code> + <code>MODEL_INSTRUCTIONS.md</code></td></tr>
+      <tr><td>handwriting-ocr-crops</td><td>HuggingFace dataset · خاص</td>
+          <td>مجموعة القصاصات الموسومة للتدريب (<code>crops.tar.gz</code> + <code>notes.db</code>)</td></tr>
+      <tr><td>omni-handwriting-samples-private</td><td>GitHub · خاص</td>
+          <td>مجموعة S-series الشخصية للتطوير — المسوح لا تخرج لمستودعات عامة</td></tr>
+    </table>
+    <p class="note">لا يعرض هذا الـSpace من هذه المصادر إلا الوصف أعلاه — الصور والمحتوى تُستهلك محليًا أو على Colab حصرًا
+      (حاجز الحساسية). ذكر العناوين هنا للتوثيق فقط.</p>
+    <h3>الحوكمة والأمان</h3>
+    <ul>
+      <li>هذا مستودع <b>Static</b>: لا خادم ولا قاعدة بيانات ولا توكنات. الصفحة التجريبية اصطناعية بالكامل.</li>
+      <li>صورك لا تغادر المتصفح: المعالجة والOCR عبر WebAssembly محليًا، والتصحيحات تُحفظ في <code>localStorage</code> لجهازك فقط.</li>
+      <li>بيانات المجموعة الخاصة (crops وغيرها) لا تُعرض هنا إطلاقًا؛ تستهلكها خطوات التدريب محليًا أو على Colab حصرًا.</li>
+      <li>نسخة Docker الكاملة من هذا العرض (Gradio + SQLite + tesseract-ara كثنائي نظام) جاهزة في مستودع المشروع المحلي
+          وتُفعَّل لحظة توفر خطة PRO — بنية المستودع تسمح بالترقية دون تغيير الواجهة.</li>
+    </ul>
+    <h3>التشغيل المحلي</h3>
+<pre>python3 -m http.server 8000
+# ثم: http://localhost:8000   (context آمن للتشفير SHA-256)
+# أو ارفع الملفات لأي استضافة ثابتة — لا اعتماديات خادم</pre>
+  </div>
+</section>
+
+</main>
+<footer>Arabic Handwriting OCR Toolkit — HITL demo · Static build 2026-11-27 · المشروع الأم: github.com/DrAbdulmalek/arabic-handwriting-ocr-toolkit</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
