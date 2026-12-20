@@ -104,13 +104,13 @@ def split_wide(word, binary, scale=1.0, depth=0):
     in the mobile UI, whose saved coordinates feed back into tuning.
     """
     width = word["x2"] - word["x1"]; height = word["y2"] - word["y1"]
-    if depth > 4 or width < 2.0 * height or width < 110 * scale:
+    if depth > 4 or width < 2.6 * height or width < 160 * scale:
         return [word]
     sub = binary[word["y1"]:word["y2"], word["x1"]:word["x2"]]
     proj = np.convolve(sub.sum(axis=0).astype(float), np.ones(5) / 5, mode="same")
     lo, hi = int(width * 0.25), int(width * 0.75)
     cut = lo + int(np.argmin(proj[lo:hi]))
-    if proj[cut] > 0.35 * height:
+    if proj[cut] > 0.20 * height:
         return [word]
     out = []
     for part in (dict(word, x2=word["x1"] + cut), dict(word, x1=word["x1"] + cut)):
@@ -167,12 +167,18 @@ def main():
                 words = extract_page(img, dpi=a.dpi)
                 stem = Path(pdf).stem.replace(" ", "_")
                 for wi, w in enumerate(words):
-                    wh = max(1, w["y2"] - w["y1"])
-                    # safety margin so ascenders/dots are never clipped,
-                    # plus a wider context image so the owner can expand
-                    # the box in the mobile UI and lock it when correct
-                    pad_x = int(max(16, 0.35 * wh)); pad_y = int(max(14, 0.45 * wh))
-                    ctx_x = int(max(70, 1.2 * wh)); ctx_y = int(max(50, 0.9 * wh))
+                    wh = max(1, w["y2"] - w["y1"]); ww = max(1, w["x2"] - w["x1"])
+                    scale = a.dpi / 200.0
+                    # Measured on 49 owner-locked patterns (2026-12-20):
+                    # final/initial median width 1.20, height 1.43;
+                    # top expansion median 0.30*height, bottom mostly
+                    # smaller. Horizontal errors run both ways (28 wider,
+                    # 16 narrower), so keep a modest symmetric x pad and
+                    # let the lockable UI box absorb segmentation error.
+                    pad_x = int(max(8 * scale, 0.10 * ww))
+                    pad_top = int(max(10 * scale, 0.30 * wh))
+                    pad_bottom = int(max(6 * scale, 0.15 * wh))
+                    ctx_x = int(max(70 * scale, 1.2 * wh)); ctx_y = int(max(50 * scale, 0.9 * wh))
                     box = (max(0, w["x1"]-ctx_x), max(0, w["y1"]-ctx_y),
                            min(img.width, w["x2"]+ctx_x), min(img.height, w["y2"]+ctx_y))
                     name = f"{stem}_p{pi:03d}_l{w['line']:02d}_w{wi:03d}.png"
@@ -180,8 +186,8 @@ def main():
                     manifest.append(dict(file=name, source_pdf=Path(pdf).name,
                         page=pi, line=w["line"], bbox=[w["x1"], w["y1"], w["x2"], w["y2"]],
                         context_bbox=list(box),
-                        initial_box_rel=[w["x1"]-pad_x-box[0], w["y1"]-pad_y-box[1],
-                                         w["x2"]+pad_x-box[0], w["y2"]+pad_y-box[1]],
+                        initial_box_rel=[w["x1"]-pad_x-box[0], w["y1"]-pad_top-box[1],
+                                         w["x2"]+pad_x-box[0], w["y2"]+pad_bottom-box[1]],
                         components=w["n"], dpi=a.dpi, text="", language=""))
                 print(f"{Path(pdf).name} p{pi}: {len(words)} words")
     with open(out / "manifest.jsonl", "w", encoding="utf-8") as f:
