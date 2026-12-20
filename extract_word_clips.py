@@ -25,7 +25,7 @@ def otsu(gray):
     mu = np.cumsum(p * np.arange(256)); mu_t = mu[-1]
     denom = omega * (1 - omega); denom[denom == 0] = np.nan
     sigma2 = (mu_t * omega - mu) ** 2 / denom
-    return int(np.nanargmax(sigma2))
+    return int(np.nanargmax(sigma2)) if np.isfinite(sigma2).any() else 135
 
 
 def components(binary):
