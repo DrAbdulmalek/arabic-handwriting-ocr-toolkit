@@ -169,15 +169,18 @@ def main():
                 for wi, w in enumerate(words):
                     wh = max(1, w["y2"] - w["y1"]); ww = max(1, w["x2"] - w["x1"])
                     scale = a.dpi / 200.0
-                    # Measured on 49 owner-locked patterns (2026-12-20):
-                    # final/initial median width 1.20, height 1.43;
-                    # top expansion median 0.30*height, bottom mostly
-                    # smaller. Horizontal errors run both ways (28 wider,
-                    # 16 narrower), so keep a modest symmetric x pad and
-                    # let the lockable UI box absorb segmentation error.
-                    pad_x = int(max(8 * scale, 0.10 * ww))
-                    pad_top = int(max(10 * scale, 0.30 * wh))
-                    pad_bottom = int(max(6 * scale, 0.15 * wh))
+                    # Measured on 144 owner patterns (2026-12-20, v3):
+                    # two initial-box generations are mixed. Old boxes
+                    # were too small (final/initial h 1.30, w 1.08);
+                    # the padded missed-recall boxes were too large
+                    # (h 0.82, w 0.78; owner trimmed left 11% and
+                    # right 13% of padded width, bottom 13% of padded
+                    # height, top ~0). So v2 padding overshot: reduce
+                    # x pad 10%->3%, bottom 15%->5%, keep top generous
+                    # for dots/ascenders at 22% (old gen needed +20%).
+                    pad_x = int(max(4 * scale, 0.03 * ww))
+                    pad_top = int(max(8 * scale, 0.22 * wh))
+                    pad_bottom = int(max(4 * scale, 0.05 * wh))
                     ctx_x = int(max(70 * scale, 1.2 * wh)); ctx_y = int(max(50 * scale, 0.9 * wh))
                     box = (max(0, w["x1"]-ctx_x), max(0, w["y1"]-ctx_y),
                            min(img.width, w["x2"]+ctx_x), min(img.height, w["y2"]+ctx_y))
