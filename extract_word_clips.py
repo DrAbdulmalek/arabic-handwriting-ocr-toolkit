@@ -54,29 +54,34 @@ def filter_noise(comps, W, H):
     return out
 
 
-def group_lines(comps):
-    heights = [c["h"] for c in comps if 8 < c["h"] < 200]
-    med_h = float(np.median(heights)) if heights else 30.0
+def group_lines(comps, scale=1.0):
+    """Cluster components into written lines by centre-y.
+
+    v1 used a fixed first-centre and 0.6*median-height tolerance,
+    splitting one line into several (106 lines on a ~25-line page) and
+    cutting words vertically. The centre here is the running median of
+    member centres, with tolerance ~32px at 200dpi, so dots, ascenders
+    and descenders stay with their line without chaining into the next.
+    """
+    tol = 32 * scale
     lines = []
     for c in sorted(comps, key=lambda c: (c["y1"] + c["y2"]) / 2):
         cy = (c["y1"] + c["y2"]) / 2
-        best = None
-        for ln in lines:
-            if abs(cy - ln["cy"]) <= 0.6 * med_h:
-                best = ln; break
-        if best is None:
-            lines.append(dict(cy=cy, y1=c["y1"], y2=c["y2"], items=[c]))
+        cand = [ln for ln in lines if abs(cy - ln["cy"]) <= tol]
+        if cand:
+            ln = min(cand, key=lambda ln: abs(cy - ln["cy"]))
+            ln["items"].append(c)
+            ln["cy"] = float(np.median([(i["y1"] + i["y2"]) / 2 for i in ln["items"]]))
+            ln["y1"] = min(ln["y1"], c["y1"]); ln["y2"] = max(ln["y2"], c["y2"])
         else:
-            best["items"].append(c)
-            best["y1"] = min(best["y1"], c["y1"]); best["y2"] = max(best["y2"], c["y2"])
+            lines.append(dict(cy=cy, y1=c["y1"], y2=c["y2"], items=[c]))
     return sorted(lines, key=lambda l: l["cy"])
 
 
-def group_words(line):
+def group_words(line, scale=1.0):
+    """Merge neighbouring components; wide phrase boxes are split later."""
     items = sorted(line["items"], key=lambda c: c["x1"])
-    heights = [c["h"] for c in items if c["h"] > 8]
-    med_h = float(np.median(heights)) if heights else 20.0
-    gap_max = max(10.0, 0.65 * med_h)   # intra-word letter gap (EN) / dot offset
+    gap_max = 14 * scale
     words = []
     for c in items:
         if words and c["x1"] - words[-1]["x2"] <= gap_max:
@@ -85,26 +90,60 @@ def group_words(line):
             w["y2"] = max(w["y2"], c["y2"]); w["n"] += 1
         else:
             words.append(dict(x1=c["x1"], y1=c["y1"], x2=c["x2"], y2=c["y2"], n=1))
-    # drop tiny fragments (stray dots far from any word already filtered by area)
-    return [w for w in words if (w["x2"] - w["x1"]) >= 6 and (w["y2"] - w["y1"]) >= 8]
+    return [w for w in words if (w["x2"] - w["x1"]) >= 8 * scale
+            and (w["y2"] - w["y1"]) >= 10 * scale]
 
 
-def extract_page(img, pad=8):
+def split_wide(word, binary, scale=1.0, depth=0):
+    """Split phrase-sized boxes at vertical-projection valleys.
+
+    Handwritten Arabic words often touch, so component grouping yields
+    2-4 word phrases. A wide box is cut recursively at the emptiest
+    column in its middle half; each part is trimmed to its ink bbox.
+    Remaining imperfection is handled by the adjustable/lockable box
+    in the mobile UI, whose saved coordinates feed back into tuning.
+    """
+    width = word["x2"] - word["x1"]; height = word["y2"] - word["y1"]
+    if depth > 4 or width < 2.0 * height or width < 110 * scale:
+        return [word]
+    sub = binary[word["y1"]:word["y2"], word["x1"]:word["x2"]]
+    proj = np.convolve(sub.sum(axis=0).astype(float), np.ones(5) / 5, mode="same")
+    lo, hi = int(width * 0.25), int(width * 0.75)
+    cut = lo + int(np.argmin(proj[lo:hi]))
+    if proj[cut] > 0.35 * height:
+        return [word]
+    out = []
+    for part in (dict(word, x2=word["x1"] + cut), dict(word, x1=word["x1"] + cut)):
+        s = binary[part["y1"]:part["y2"], part["x1"]:part["x2"]]
+        ys, xs = np.where(s)
+        if len(xs) < 20:
+            continue
+        out.append(dict(x1=int(part["x1"] + xs.min()), x2=int(part["x1"] + xs.max() + 1),
+                        y1=int(part["y1"] + ys.min()), y2=int(part["y1"] + ys.max() + 1),
+                        n=word.get("n", 1)))
+    if len(out) < 2:
+        return [word]
+    return sum((split_wide(p, binary, scale, depth + 1) for p in out), [])
+
+
+def extract_page(img, dpi=200):
+    scale = dpi / 200.0
     gray = np.asarray(img.convert("L"))
     H, W = gray.shape
-    # grid/ruled lines are light gray, ink is dark: cap Otsu so grid drops out
     t = otsu(gray)
-    binary = gray < (135 if t < 50 else min(t, 135))
-    # remove page border frame if present
+    # 150 keeps light pen strokes the old 135 cap dropped, while still
+    # excluding the pale diary grid (ink fraction jumps only near 190)
+    binary = gray < (150 if t < 50 else min(t, 150))
     binary[:3, :] = binary[-3:, :] = False; binary[:, :3] = binary[:, -3:] = False
-    # horizontal closing joins letters/dots of one word before component split
-    closed = ndimage.binary_dilation(binary, structure=np.ones((5, 15)))
+    kw = max(3, int(round(11 * scale)) | 1)
+    closed = ndimage.binary_dilation(binary, structure=np.ones((5, kw)))
     closed = ndimage.binary_erosion(closed, structure=np.ones((3, 5)))
     comps = filter_noise(components(closed), W, H)
     words = []
-    for li, line in enumerate(group_lines(comps)):
-        for w in group_words(line):
-            w["line"] = li; words.append(w)
+    for li, line in enumerate(group_lines(comps, scale)):
+        for w in group_words(line, scale):
+            for part in split_wide(w, binary, scale):
+                part["line"] = li; words.append(part)
     return words
 
 
@@ -125,16 +164,24 @@ def main():
             if a.max_pages: pages = pages[:a.max_pages]
             for pi, page in enumerate(pages, 1):
                 img = Image.open(page)
-                words = extract_page(img)
+                words = extract_page(img, dpi=a.dpi)
                 stem = Path(pdf).stem.replace(" ", "_")
                 for wi, w in enumerate(words):
-                    pad = 8
-                    box = (max(0, w["x1"]-pad), max(0, w["y1"]-pad),
-                           min(img.width, w["x2"]+pad), min(img.height, w["y2"]+pad))
+                    wh = max(1, w["y2"] - w["y1"])
+                    # safety margin so ascenders/dots are never clipped,
+                    # plus a wider context image so the owner can expand
+                    # the box in the mobile UI and lock it when correct
+                    pad_x = int(max(16, 0.35 * wh)); pad_y = int(max(14, 0.45 * wh))
+                    ctx_x = int(max(70, 1.2 * wh)); ctx_y = int(max(50, 0.9 * wh))
+                    box = (max(0, w["x1"]-ctx_x), max(0, w["y1"]-ctx_y),
+                           min(img.width, w["x2"]+ctx_x), min(img.height, w["y2"]+ctx_y))
                     name = f"{stem}_p{pi:03d}_l{w['line']:02d}_w{wi:03d}.png"
                     img.crop(box).save(out / "clips" / name)
                     manifest.append(dict(file=name, source_pdf=Path(pdf).name,
                         page=pi, line=w["line"], bbox=[w["x1"], w["y1"], w["x2"], w["y2"]],
+                        context_bbox=list(box),
+                        initial_box_rel=[w["x1"]-pad_x-box[0], w["y1"]-pad_y-box[1],
+                                         w["x2"]+pad_x-box[0], w["y2"]+pad_y-box[1]],
                         components=w["n"], dpi=a.dpi, text="", language=""))
                 print(f"{Path(pdf).name} p{pi}: {len(words)} words")
     with open(out / "manifest.jsonl", "w", encoding="utf-8") as f:
