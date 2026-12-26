@@ -29,6 +29,7 @@ on:
   push:
     branches:
       - "feat/hitl-training-baseline-stage7"
+      - "feat/locked-manifest-hf-adapter-v2"
     paths:
       - "crop_correction_store.py"
       - "crop_legacy_adapter.py"
@@ -41,6 +42,7 @@ on:
       - "7_box_editor_server.py"
       - "control_panel.html"
       - "box_editor.html"
+      - "locked_manifest_hf_adapter.py"
       - "tests/test_task02c_security.py"
       - "tests/test_crop_correction_store.py"
       - "tests/test_crop_legacy_adapter.py"
@@ -49,6 +51,7 @@ on:
       - "tests/test_hitl_crop_feedback.py"
       - "tests/test_hitl_hf_adapter.py"
       - "tests/test_hitl_training_guard.py"
+      - "tests/test_locked_manifest_hf_adapter.py"
       - ".github/workflows/hitl-tests.yml"
 
 permissions:
@@ -80,7 +83,6 @@ jobs:
           python -m unittest discover -s tests -p "test_hitl_training_guard.py" -v
           python -m unittest discover -s tests -p "test_locked_manifest_hf_adapter.py" -v
 
-  # TASK-02C: access-guard regression gate for the box editor
   box-editor-security:
     runs-on: ubuntu-latest
     timeout-minutes: 10
